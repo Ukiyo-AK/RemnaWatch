@@ -6,6 +6,7 @@ import stat
 import time
 import uuid
 import sqlite3
+from .store import CollectionPaused
 
 
 class Tailer:
@@ -173,7 +174,7 @@ def run_collector(tailer, stop, interval=1.0, diagnostics=None, source_index=Non
                                          read_seconds=tailer.read_seconds, storage_seconds=tailer.storage_seconds)
         except (OSError, ValueError, sqlite3.Error) as exc:
             if diagnostics is not None:
-                diagnostics.event_result(source_index, error="history_storage_unavailable" if isinstance(exc, sqlite3.Error) else "permission_denied" if isinstance(exc, PermissionError) else "source_missing" if isinstance(exc, FileNotFoundError) else "source_unavailable")
+                diagnostics.event_result(source_index, error="collection_paused" if isinstance(exc, CollectionPaused) else "history_storage_unavailable" if isinstance(exc, sqlite3.Error) else "permission_denied" if isinstance(exc, PermissionError) else "source_missing" if isinstance(exc, FileNotFoundError) else "source_unavailable")
             try:
                 tailer.store.count("collector_errors")
             except sqlite3.Error:

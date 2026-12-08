@@ -50,6 +50,10 @@ CREATE TABLE IF NOT EXISTS network(timestamp INTEGER,node_id TEXT,bytes_per_seco
 """
 
 
+class CollectionPaused(ValueError):
+    """The collector must retry from its last durable cursor."""
+
+
 class Store:
     def __init__(self, path, policy=None, clock=time.time):
         self.path, self.policy, self.clock = str(path), policy or Policy(), clock
@@ -89,6 +93,8 @@ class Store:
         accepted = 0
         with self.transaction() as db:
             if self.pause_reasons:
+                if checkpoint is not None:
+                    raise CollectionPaused("collection paused before checkpoint")
                 return 0
             for e in events:
                 if not self.policy.enabled or e.timestamp < now - self.policy.aggregate_days * 86400 or e.timestamp > now + 60:

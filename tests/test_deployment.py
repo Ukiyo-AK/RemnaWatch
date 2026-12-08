@@ -27,11 +27,11 @@ from remnawatch.probe import check_probe, validate
 from remnawatch.probe import make_probe
 from remnawatch.releases import compare, parse, status, validate_policy
 from remnawatch.runtime import discover_versions, identity
-from remnawatch.store import Store
+from remnawatch.store import Store, CollectionPaused
 from remnawatch.update import acquire, extract, validate_url, public_connection
 from remnawatch.user_metrics import SustainedLoad, UserMetrics, limit_status
 from remnawatch.transport import HistoryClient, HistoryTransportError, classify
-from test_domains import LINE, USERS
+from test_domains import LINE, USERS, NOW
 from types import SimpleNamespace
 
 USER = "c784d8cc-ce78-4cca-9a66-d5b2ae509cc9"
@@ -448,7 +448,7 @@ class SourceTests(unittest.TestCase):
     def test_idle_is_healthy_and_mapping_and_format_have_separate_counters(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "access.log"; path.write_text("")
-            store = Store(Path(directory) / "db.sqlite")
+            store = Store(Path(directory) / "db.sqlite", clock=lambda: NOW)
             parser = AccessParser("n1", UserMap(USERS))
             tailer = Tailer(path, parser, store, start_at_end=False)
             self.assertEqual(tailer.poll(), 0)
@@ -465,6 +465,31 @@ class SourceTests(unittest.TestCase):
             diagnostics.event_result(0)
             self.assertEqual(diagnostics.report()["sources"][0]["last_success_at"], 1000)
             tailer.close(); store.close()
+
+    def test_pause_between_read_and_checkpoint_replays_uncommitted_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "access.log"
+            path.write_text("")
+            store = Store(Path(directory) / "db.sqlite", clock=lambda: NOW)
+            parser = AccessParser("n1", UserMap(USERS))
+            tailer = Tailer(path, parser, store, start_at_end=False)
+            try:
+                tailer.poll()
+                path.write_text(LINE)
+                original = store.ingest
+                def pause_before_commit(events, checkpoint=None):
+                    store.pause_reasons = {"disk_pressure"}
+                    return original(events, checkpoint)
+                with patch.object(store, "ingest", side_effect=pause_before_commit):
+                    with self.assertRaises(CollectionPaused):
+                        tailer.poll()
+                tailer.close()
+                store.pause_reasons = set()
+                self.assertEqual(tailer.poll(), 1)
+                self.assertEqual(tailer.poll(), 0)
+            finally:
+                tailer.close()
+                store.close()
 
     def test_metadata_and_limits_authenticated_without_secrets(self):
         store = Store(":memory:")
